@@ -263,7 +263,7 @@ def build_pdf(detalle_df, resumen_codigo_df, resumen_orden_df):
 
 st.markdown(
     "<h1>Reporte de Pedidos "
-    "<span style='font-size:calc(1em - 4pt);'>By Ing Ramón Villanueva</span></h1>",
+    "<span style='font-size:6pt; font-family:Calibri, sans-serif;'>By Ing Ramón Villanueva</span></h1>",
     unsafe_allow_html=True,
 )
 st.caption("Carga uno o varios PDF de pedido, genera el reporte y descárgalo en Excel o PDF.")
