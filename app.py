@@ -268,14 +268,28 @@ st.markdown(
 )
 st.caption("Carga uno o varios PDF de pedido, genera el reporte y descárgalo en Excel o PDF.")
 
+if "uploader_key" not in st.session_state:
+    st.session_state["uploader_key"] = 0
+
 uploaded_files = st.file_uploader(
-    "Arrastra o selecciona los PDF de pedido", type="pdf", accept_multiple_files=True
+    "Arrastra o selecciona los PDF de pedido", type="pdf", accept_multiple_files=True,
+    key=f"pdf_uploader_{st.session_state['uploader_key']}",
 )
 
 if uploaded_files:
     st.write(f"{len(uploaded_files)} archivo(s) cargado(s).")
 
-generar = st.button("Generar reporte", type="primary", disabled=not uploaded_files)
+col_gen, col_clear = st.columns([3, 1])
+with col_gen:
+    generar = st.button("Generar reporte", type="primary", disabled=not uploaded_files, use_container_width=True)
+with col_clear:
+    limpiar = st.button("Limpiar", use_container_width=True)
+
+if limpiar:
+    for k in ("detalle_df", "resumen_codigo_df", "resumen_orden_df", "warnings", "raw_texts"):
+        st.session_state.pop(k, None)
+    st.session_state["uploader_key"] += 1
+    st.rerun()
 
 DETALLE_COLUMNS = [
     "archivo", "orden", "proveedor", "codigo_item", "descripcion", "departamento",
@@ -327,6 +341,7 @@ if generar:
     st.session_state["resumen_orden_df"] = resumen_orden_df
     st.session_state["warnings"] = all_warnings
     st.session_state["raw_texts"] = raw_texts
+    st.session_state["report_key"] = st.session_state.get("report_key", 0) + 1
 
 if "detalle_df" in st.session_state:
     for w in st.session_state["warnings"]:
@@ -351,7 +366,7 @@ if "detalle_df" in st.session_state:
     with tab3:
         edited_detalle = st.data_editor(
             detalle_df, use_container_width=True, hide_index=True, num_rows="dynamic",
-            key="detalle_editor",
+            key=f"detalle_editor_{st.session_state.get('report_key', 0)}",
         )
         st.session_state["detalle_df"] = edited_detalle
 
