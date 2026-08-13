@@ -163,6 +163,7 @@ def process_pdf(uploaded_file):
     for it in items:
         it["archivo"] = header["archivo"]
         it["orden"] = header["orden"]
+        it["cedis"] = header["ship_to"]
         it["proveedor"] = header["proveedor"]
 
     return header, items, warnings, full_text
@@ -172,11 +173,12 @@ def process_pdf(uploaded_file):
 # Export helpers
 # ------------------------------------------------------------------
 
-def build_excel(detalle_df, resumen_codigo_df, resumen_orden_df):
+def build_excel(detalle_df, resumen_codigo_df, resumen_orden_df, resumen_cedis_df):
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         resumen_orden_df.to_excel(writer, sheet_name="Resumen por Orden", index=False)
         resumen_codigo_df.to_excel(writer, sheet_name="Resumen por Codigo", index=False)
+        resumen_cedis_df.to_excel(writer, sheet_name="Resumen por Codigo y Cedis", index=False)
         detalle_df.to_excel(writer, sheet_name="Detalle", index=False)
 
         from openpyxl.styles import Font, PatternFill, Alignment
@@ -211,7 +213,7 @@ def df_to_table_data(df, money_cols=()):
     return data
 
 
-def build_pdf(detalle_df, resumen_codigo_df, resumen_orden_df):
+def build_pdf(detalle_df, resumen_codigo_df, resumen_orden_df, resumen_cedis_df):
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf, pagesize=landscape(letter),
@@ -250,6 +252,8 @@ def build_pdf(detalle_df, resumen_codigo_df, resumen_orden_df):
     story.append(PageBreak())
     add_table("Resumen por Código de Artículo", resumen_codigo_df, money_cols={"vendor_ext_cost", "net_ext_cost"})
     story.append(PageBreak())
+    add_table("Resumen por Código y CEDIS", resumen_cedis_df, money_cols={"vendor_ext_cost", "net_ext_cost"})
+    story.append(PageBreak())
     add_table("Detalle de Partidas", detalle_df, money_cols={"costo_uop", "vendor_ext_cost", "net_ext_cost"})
 
     doc.build(story)
@@ -286,13 +290,13 @@ with col_clear:
     limpiar = st.button("Limpiar", use_container_width=True)
 
 if limpiar:
-    for k in ("detalle_df", "resumen_codigo_df", "resumen_orden_df", "warnings", "raw_texts"):
+    for k in ("detalle_df", "resumen_codigo_df", "resumen_orden_df", "resumen_cedis_df", "warnings", "raw_texts"):
         st.session_state.pop(k, None)
     st.session_state["uploader_key"] += 1
     st.rerun()
 
 DETALLE_COLUMNS = [
-    "archivo", "orden", "proveedor", "codigo_item", "descripcion", "departamento",
+    "archivo", "orden", "cedis", "proveedor", "codigo_item", "descripcion", "departamento",
     "cantidad", "pack_size", "uop", "costo_uop", "vendor_ext_cost", "net_ext_cost",
 ]
 
@@ -336,9 +340,26 @@ if generar:
             columns=["codigo_item", "descripcion", "num_ordenes", "cantidad_total", "vendor_ext_cost", "net_ext_cost"]
         )
 
+    if not detalle_df.empty:
+        resumen_cedis_df = (
+            detalle_df.groupby(["cedis", "codigo_item", "descripcion"], as_index=False)
+            .agg(
+                num_ordenes=("orden", "nunique"),
+                cantidad_total=("cantidad", "sum"),
+                vendor_ext_cost=("vendor_ext_cost", "sum"),
+                net_ext_cost=("net_ext_cost", "sum"),
+            )
+            .sort_values(["cedis", "net_ext_cost"], ascending=[True, False])
+        )
+    else:
+        resumen_cedis_df = pd.DataFrame(
+            columns=["cedis", "codigo_item", "descripcion", "num_ordenes", "cantidad_total", "vendor_ext_cost", "net_ext_cost"]
+        )
+
     st.session_state["detalle_df"] = detalle_df
     st.session_state["resumen_codigo_df"] = resumen_codigo_df
     st.session_state["resumen_orden_df"] = resumen_orden_df
+    st.session_state["resumen_cedis_df"] = resumen_cedis_df
     st.session_state["warnings"] = all_warnings
     st.session_state["raw_texts"] = raw_texts
     st.session_state["report_key"] = st.session_state.get("report_key", 0) + 1
@@ -350,6 +371,7 @@ if "detalle_df" in st.session_state:
     detalle_df = st.session_state["detalle_df"]
     resumen_codigo_df = st.session_state["resumen_codigo_df"]
     resumen_orden_df = st.session_state["resumen_orden_df"]
+    resumen_cedis_df = st.session_state["resumen_cedis_df"]
 
     if detalle_df.empty:
         with st.expander("No se detectaron partidas — ver texto extraído del PDF (diagnóstico)"):
@@ -357,13 +379,17 @@ if "detalle_df" in st.session_state:
                 st.text(f"--- {name} ---")
                 st.text_area(name, text, height=300, key=f"raw_{name}")
 
-    tab1, tab2, tab3 = st.tabs(["Resumen por Orden", "Resumen por Código", "Detalle"])
+    tab1, tab2, tab3, tab4 = st.tabs(
+        ["Resumen por Orden", "Resumen por Código", "Resumen por Código y CEDIS", "Detalle"]
+    )
 
     with tab1:
         st.dataframe(resumen_orden_df, use_container_width=True, hide_index=True)
     with tab2:
         st.dataframe(resumen_codigo_df, use_container_width=True, hide_index=True)
     with tab3:
+        st.dataframe(resumen_cedis_df, use_container_width=True, hide_index=True)
+    with tab4:
         edited_detalle = st.data_editor(
             detalle_df, use_container_width=True, hide_index=True, num_rows="dynamic",
             key=f"detalle_editor_{st.session_state.get('report_key', 0)}",
@@ -374,10 +400,10 @@ if "detalle_df" in st.session_state:
     col1, col2 = st.columns(2)
 
     excel_bytes = build_excel(
-        st.session_state["detalle_df"], resumen_codigo_df, resumen_orden_df
+        st.session_state["detalle_df"], resumen_codigo_df, resumen_orden_df, resumen_cedis_df
     )
     pdf_bytes = build_pdf(
-        st.session_state["detalle_df"], resumen_codigo_df, resumen_orden_df
+        st.session_state["detalle_df"], resumen_codigo_df, resumen_orden_df, resumen_cedis_df
     )
 
     with col1:
